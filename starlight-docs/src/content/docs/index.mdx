@@ -1,34 +1,86 @@
 ---
-title: Getting Started with OpenSearch AgentOps
-description: Learn how to get started with OpenSearch AgentOps for AI observability and monitoring.
+title: OpenSearch AgentOps Documentation
+description: Open source observability platform for AI agents and LLM applications
 ---
 
-## Welcome to OpenSearch AgentOps
+import { Card, CardGrid } from '@astrojs/starlight/components';
 
-OpenSearch AgentOps is a comprehensive platform for observing, evaluating, and optimizing your AI applications. This guide will help you get started quickly.
+# OpenSearch AgentOps
 
-## Quick Links
+**Open source observability for AI agents and LLM applications.**
 
-- [View Full Documentation](/opensearch-agentops-website/docs/)
-- [Example Guide](/opensearch-agentops-website/getting-started/guides/example/)
-- [GitHub Repository](https://github.com/anirudha/opensearch-agentops-website)
+OpenSearch AgentOps is an OpenTelemetry-native observability platform that helps teams instrument, observe, and evaluate AI applications. Built on OpenSearch, it provides full-stack visibility into your AI systems.
+
+:::note[Prerequisites]
+You'll need **Docker** and **Docker Compose** installed to run AgentOps locally. [Get Docker →](https://docs.docker.com/get-docker/)
+:::
+
+<CardGrid stagger>
+	<Card title="Get Started" icon="rocket">
+		Set up the complete AgentOps stack and instrument your first agent in under 10 minutes.
+		
+		[Start the tutorial →](./get-started/)
+	</Card>
+	<Card title="GitHub Repository" icon="github">
+		View the source code, file issues, and contribute to the project.
+		
+		[View on GitHub →](https://github.com/opensearch-project/agentops)
+	</Card>
+</CardGrid>
 
 ## What You Can Do
 
-### Instrument Your AI Applications
-Add tracing and monitoring to your AI applications with minimal code changes. Support for OpenTelemetry, custom tracing, and popular AI frameworks.
+### 🔧 Instrument Your Applications
 
-### Observe in Real-Time
-View traces, sessions, and agent behavior in real-time. Track tool calls, reasoning steps, and multi-modal interactions.
+Add OpenTelemetry tracing to your AI applications. Here's a quick example:
 
-### Evaluate Performance
-Create datasets, run experiments, and compare results. Integrate evaluations into your CI/CD pipeline.
+```python
+from opentelemetry import trace
 
-### Manage Prompts
-Store, version, and optimize your prompts. Deploy prompts across environments with confidence.
+tracer = trace.get_tracer("my-agent")
 
-## Next Steps
+with tracer.start_as_current_span("agent_invoke") as span:
+    span.set_attribute("gen_ai.operation.name", "invoke_agent")
+    span.set_attribute("gen_ai.request.model", "gpt-4")
+    # Your agent logic here
+```
 
-1. Check out the [Example Guide](/opensearch-agentops-website/getting-started/guides/example/) to see Starlight in action
-2. Explore the [Full Documentation](/opensearch-agentops-website/docs/) for comprehensive guides
-3. Join our community on [GitHub](https://github.com/anirudha/opensearch-agentops-website)
+Works with Python, JavaScript, and any OpenTelemetry-compatible framework.
+
+### 👁️ Observe in Real-Time
+View traces, tool calls, and agent reasoning in OpenSearch Dashboards. Debug issues and understand model behavior across your entire stack.
+
+### 📊 Evaluate Performance
+Run experiments, compare models, and track quality metrics over time. Integrate evaluations into your CI/CD pipeline.
+
+## Architecture Overview
+
+```mermaid
+graph TD
+    A[Your AI Agent] -->|OTLP| B[OTel Collector]
+    B --> C[Data Prepper]
+    C --> D[OpenSearch]
+    D --> E[OpenSearch Dashboards]
+    B --> F[Prometheus]
+```
+
+**Data flow**: Your agent sends telemetry via OTLP to the collector, which routes data to Data Prepper for enrichment. OpenSearch stores the data, and Dashboards provides visualization. Prometheus handles time-series metrics.
+
+## Core Components
+
+| Component | Purpose |
+|-----------|---------|
+| **OpenTelemetry Collector** | Receives traces, metrics, and logs from your applications |
+| **Data Prepper** | Transforms and enriches telemetry data |
+| **OpenSearch** | Stores and indexes observability data |
+| **OpenSearch Dashboards** | Visualization and analysis interface |
+| **Prometheus** | Time-series metrics storage |
+
+## Ready to Start?
+
+The [Getting Started guide](./get-started/) walks you through:
+
+1. Setting up the AgentOps stack with Docker Compose
+2. Instrumenting your first AI agent
+3. Viewing traces in OpenSearch Dashboards
+4. Exploring example agents

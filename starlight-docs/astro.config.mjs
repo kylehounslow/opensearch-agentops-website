@@ -10,55 +10,20 @@ export default defineConfig({
 	integrations: [
 		mermaid(),
 		starlight({
-			title: 'Getting Started with OpenSearch AgentOps',
+			title: 'OpenSearch AgentOps',
 			logo: {
 				src: './src/assets/opensearch-logo-darkmode.svg',
 			},
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/anirudha/opensearch-agentops-website' }],
+			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/opensearch-project/agentops' }],
 			components: {
-				// Override the default Header component
 				Header: './src/components/CustomHeader.astro',
 			},
 			sidebar: [
 				{
 					label: '🚀 Get Started',
-					autogenerate: { directory: 'get-started' },
-				},
-				{
-					label: '🔧 Instrument',
-					autogenerate: { directory: 'instrument' },
-				},
-				{
-					label: '👁️ Observe',
-					autogenerate: { directory: 'observe' },
-				},
-				{
-					label: '🏷️ Annotate',
-					autogenerate: { directory: 'annotate' },
-				},
-				{
-					label: '📊 Evaluate',
-					autogenerate: { directory: 'evaluate' },
-				},
-				{
-					label: '📝 Prompts',
-					autogenerate: { directory: 'prompts' },
-				},
-				{
-					label: '🚀 Deploy',
-					autogenerate: { directory: 'deploy' },
-				},
-				{
-					label: '🔌 Integrations',
-					autogenerate: { directory: 'integrations' },
-				},
-				{
-					label: '📦 SDKs',
-					autogenerate: { directory: 'sdks' },
-				},
-				{
-					label: '🔐 Platform & Administration',
-					autogenerate: { directory: 'platform' },
+					items: [
+						{ label: 'Introduction', slug: 'get-started' },
+					],
 				},
 			],
 		}),
