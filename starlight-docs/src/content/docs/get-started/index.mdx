@@ -1,0 +1,398 @@
+---
+title: Getting Started with OpenSearch AgentOps
+description: Complete guide to set up OpenSearch AgentOps and instrument your first AI agent for observability.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+# Getting Started with OpenSearch AgentOps
+
+OpenSearch AgentOps is an OpenTelemetry-native observability platform designed for AI applications. This guide will walk you through setting up the complete stack and instrumenting your first agent in under 10 minutes.
+
+:::caution[Development Only]
+The default credentials in this guide (`admin/My_password_123!@#`) are for development only. Change them before deploying to production. See the [Security section](#configuration) for details.
+:::
+
+## What You'll Learn
+
+- Set up the complete AgentOps stack with Docker Compose
+- Understand the core components (OpenSearch, Data Prepper, OTel Collector)  
+- Instrument your first AI agent with OpenTelemetry
+- View traces and metrics in OpenSearch Dashboards
+- Explore example agents and use cases
+
+## Prerequisites
+
+Before starting, ensure you have:
+
+- **Docker**: Version 20.10 or later ([Install Docker](https://docs.docker.com/get-docker/))
+- **Docker Compose**: Version 2.0 or later (included with Docker Desktop)
+- **Git**: For cloning the repository
+- **4GB RAM minimum**: 8GB recommended for full experience
+- **Python 3.8+**: For running example agents (optional)
+
+### System Requirements
+
+| Configuration | Memory Usage | Recommended |
+|---------------|--------------|-------------|
+| Core Stack Only | ~1.1 GB | 4 GB RAM |
+| With Examples | ~1.5 GB | 6 GB RAM |
+| Full Demo | ~3.0 GB | 8 GB RAM |
+
+## Quick Start
+
+### Step 1: Clone and Setup
+
+```bash
+git clone https://github.com/opensearch-project/agentops.git
+cd agentops
+```
+
+### Step 2: Start the Stack
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+This command starts:
+- **OpenSearch**: Search and analytics engine for storing traces and logs
+- **OpenSearch Dashboards**: Web UI for visualization and analysis  
+- **OpenTelemetry Collector**: Receives telemetry data from your applications
+- **Data Prepper**: Transforms and enriches data before storage
+- **Prometheus**: Time-series database for metrics
+- **Example Agents**: Pre-configured agents generating sample data
+
+### Step 3: Verify Installation
+
+Wait 2-3 minutes for all services to start, then verify:
+
+```bash
+curl -k -u admin:My_password_123!@# https://localhost:9200/_cluster/health
+```
+
+Expected response: `{"status":"green"}` or `{"status":"yellow"}`
+
+### Step 4: Access OpenSearch Dashboards
+
+1. **Open your browser** to [http://localhost:5601](http://localhost:5601)
+2. **Login** with credentials: `admin` / `My_password_123!@#`
+3. **Navigate** to **Discover** to see live traces from example agents
+
+:::tip[First Time Setup]
+It may take 3-5 minutes for the first traces to appear. The example agents generate data every 30 seconds.
+:::
+
+## Understanding the Architecture
+
+```mermaid
+graph TD
+    A[Your AI Agent] -->|OTLP| B[OTel Collector]
+    B --> C[Data Prepper]
+    C --> D[OpenSearch]
+    D --> E[OpenSearch Dashboards]
+    B --> F[Prometheus]
+    F --> E
+    
+    style A fill:#e1f5fe
+    style D fill:#f3e5f5
+    style E fill:#e8f5e8
+```
+
+### Core Components
+
+| Component | Ports | Purpose |
+|-----------|-------|---------|
+| **OTel Collector** | `:4317` (gRPC), `:4318` (HTTP) | Receives traces, metrics, and logs via OTLP |
+| **Data Prepper** | `:21890` | Enriches and transforms telemetry data |
+| **OpenSearch** | `:9200` | Stores and indexes observability data |
+| **OpenSearch Dashboards** | `:5601` | Visualization and analysis interface |
+| **Prometheus** | `:9090` | Time-series metrics storage and alerts |
+
+## Instrument Your First Agent
+
+Now let's instrument a simple AI agent to send traces to AgentOps.
+
+### Install Dependencies
+
+<Tabs>
+<TabItem label="Python">
+
+```bash
+pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp-proto-grpc
+```
+
+</TabItem>
+<TabItem label="JavaScript/TypeScript">
+
+```bash
+npm install @opentelemetry/api @opentelemetry/sdk-node @opentelemetry/exporter-otlp-http
+```
+
+</TabItem>
+</Tabs>
+
+### Create Your Instrumented Agent
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+# my_agent.py
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+import time
+
+# Initialize OpenTelemetry
+tracer_provider = TracerProvider()
+otlp_exporter = OTLPSpanExporter(endpoint="http://localhost:4317", insecure=True)
+tracer_provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+trace.set_tracer_provider(tracer_provider)
+
+# Create tracer
+tracer = trace.get_tracer("my-weather-agent")
+
+def get_weather(city: str) -> str:
+    """Simulated weather lookup with tracing"""
+    with tracer.start_as_current_span("get_weather") as span:
+        span.set_attribute("gen_ai.operation.name", "tool_call")
+        span.set_attribute("gen_ai.tool.name", "get_weather")
+        span.set_attribute("tool.parameter.city", city)
+        
+        time.sleep(0.1)  # Simulate API call
+        weather_data = f"Sunny, 72°F in {city}"
+        
+        span.set_attribute("tool.result", weather_data)
+        return weather_data
+
+def agent_invoke(user_input: str) -> str:
+    """Main agent invocation with tracing"""
+    with tracer.start_as_current_span("agent_invoke") as span:
+        span.set_attribute("gen_ai.operation.name", "invoke_agent")
+        span.set_attribute("gen_ai.agent.name", "Weather Assistant")
+        span.set_attribute("gen_ai.request.model", "gpt-4")
+        
+        # Simulate LLM reasoning
+        with tracer.start_as_current_span("llm_chat") as llm_span:
+            llm_span.set_attribute("gen_ai.operation.name", "chat")
+            llm_span.set_attribute("gen_ai.request.model", "gpt-4")
+            llm_span.set_attribute("gen_ai.usage.input_tokens", 50)
+            llm_span.set_attribute("gen_ai.usage.output_tokens", 15)
+            time.sleep(0.2)
+        
+        if "weather" in user_input.lower():
+            city = "San Francisco"
+            weather = get_weather(city)
+            return f"The weather in {city} is: {weather}"
+        return "I can help you with weather information!"
+
+if __name__ == "__main__":
+    for query in ["What's the weather like?", "Hello!", "Weather in Seattle?"]:
+        print(f"User: {query}")
+        print(f"Agent: {agent_invoke(query)}\n")
+        time.sleep(2)
+```
+
+Run your agent:
+```bash
+python my_agent.py
+```
+
+</TabItem>
+<TabItem label="JavaScript/TypeScript">
+
+```javascript
+// my-agent.js
+const { NodeSDK } = require('@opentelemetry/sdk-node');
+const { OTLPTraceExporter } = require('@opentelemetry/exporter-otlp-http');
+const { trace } = require('@opentelemetry/api');
+
+// Initialize OpenTelemetry
+const sdk = new NodeSDK({
+  traceExporter: new OTLPTraceExporter({
+    url: 'http://localhost:4318/v1/traces',
+  }),
+  serviceName: 'my-weather-agent',
+});
+sdk.start();
+
+const tracer = trace.getTracer('my-weather-agent');
+
+async function getWeather(city) {
+  return tracer.startActiveSpan('get_weather', async (span) => {
+    span.setAttributes({
+      'gen_ai.operation.name': 'tool_call',
+      'gen_ai.tool.name': 'get_weather',
+      'tool.parameter.city': city,
+    });
+    
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const weather = `Sunny, 72°F in ${city}`;
+    
+    span.setAttribute('tool.result', weather);
+    span.end();
+    return weather;
+  });
+}
+
+async function agentInvoke(userInput) {
+  return tracer.startActiveSpan('agent_invoke', async (span) => {
+    span.setAttributes({
+      'gen_ai.operation.name': 'invoke_agent',
+      'gen_ai.agent.name': 'Weather Assistant',
+      'gen_ai.request.model': 'gpt-4',
+    });
+    
+    let response;
+    if (userInput.toLowerCase().includes('weather')) {
+      const weather = await getWeather('San Francisco');
+      response = `The weather in San Francisco is: ${weather}`;
+    } else {
+      response = 'I can help you with weather information!';
+    }
+    
+    span.end();
+    return response;
+  });
+}
+
+async function main() {
+  const queries = ["What's the weather?", "Hello!", "Weather in Seattle?"];
+  
+  for (const query of queries) {
+    console.log(`User: ${query}`);
+    const response = await agentInvoke(query);
+    console.log(`Agent: ${response}\n`);
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+}
+
+main().catch(console.error);
+```
+
+Run your agent:
+```bash
+node my-agent.js
+```
+
+</TabItem>
+</Tabs>
+
+### Viewing Your Traces
+
+After running your agent:
+
+1. Return to [OpenSearch Dashboards](http://localhost:5601)
+2. Go to **Discover** and filter by `service.name: my-weather-agent`
+3. Click any trace to see the span hierarchy
+
+You should see:
+- **Agent invocation spans** with `gen_ai.operation.name: invoke_agent`
+- **Tool call spans** for weather lookups  
+- **LLM chat spans** with token usage
+
+## Exploring Example Agents
+
+AgentOps includes example agents demonstrating different patterns:
+
+| Service | Port | Description |
+|---------|------|-------------|
+| **Weather Agent** | `:8000` | Simple tool-calling agent with fault injection |
+| **Events Agent** | `:8002` | Local event lookup service |
+| **Travel Planner** | `:8003` | Multi-agent orchestrator with distributed tracing |
+| **Eval Runner** | - | Agent evaluation workflows |
+
+### Test the Example Agents
+
+```bash
+# Test the weather agent
+curl -X POST http://localhost:8000/invoke \
+     -H "Content-Type: application/json" \
+     -d '{"query": "What is the weather in Paris?"}'
+
+# Test the multi-agent travel planner
+curl -X POST http://localhost:8003/plan \
+     -H "Content-Type: application/json" \
+     -d '{"destination": "Tokyo", "dates": "2024-03-15 to 2024-03-20"}'
+```
+
+### Distributed Tracing
+
+The Travel Planner demonstrates **distributed tracing** across multiple services. In OpenSearch Dashboards, you can see the complete request flow:
+
+1. Travel Planner receives request → 2. Weather Agent called → 3. Events Agent called → 4. Response combined
+
+## Configuration
+
+### Environment Variables
+
+Edit `.env` to customize your deployment:
+
+```bash
+# Core service ports  
+OPENSEARCH_PORT=9200
+OPENSEARCH_DASHBOARDS_PORT=5601
+OTEL_COLLECTOR_PORT_GRPC=4317
+
+# Authentication (CHANGE FOR PRODUCTION)
+OPENSEARCH_USER=admin
+OPENSEARCH_PASSWORD=My_password_123!@#
+
+# Resource limits
+OPENSEARCH_MEMORY_LIMIT=2g
+OTEL_COLLECTOR_MEMORY_LIMIT=500m
+
+# Include/exclude components
+INCLUDE_COMPOSE_EXAMPLES=docker-compose.examples.yml
+```
+
+### Running Without Examples
+
+```bash
+sed -i.bak 's/INCLUDE_COMPOSE_EXAMPLES/#INCLUDE_COMPOSE_EXAMPLES/' .env
+docker compose down && docker compose up -d
+```
+
+## Troubleshooting
+
+### Services Won't Start
+
+```bash
+docker stats --no-stream
+docker compose logs opensearch
+docker compose logs data-prepper
+```
+
+### No Data in Dashboards
+
+```bash
+# Check OTel Collector
+docker compose logs otel-collector | grep -i "traces"
+
+# Verify indices exist
+curl -k -u admin:My_password_123!@# https://localhost:9200/_cat/indices?v
+```
+
+### Port Conflicts
+
+If you see "port already in use" errors:
+```bash
+lsof -i :8000  # Check what's using the port
+```
+
+For more details, see the [Troubleshooting Guide](/opensearch-agentops-website/docs/troubleshooting/).
+
+## Clean Up
+
+```bash
+docker compose down      # Stop services, keep data
+docker compose down -v   # Stop services, remove data
+```
+
+## Next Steps
+
+- **[Quick Start (5 Minutes)](/opensearch-agentops-website/docs/quick-start/)**: Even faster setup guide
+- **[Instrumentation Guide](/opensearch-agentops-website/docs/instrument/)**: Deep dive into OpenTelemetry setup
+- **[Troubleshooting](/opensearch-agentops-website/docs/troubleshooting/)**: Common issues and solutions
