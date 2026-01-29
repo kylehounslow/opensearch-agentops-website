@@ -1,0 +1,813 @@
+---
+title: Instrumenting Your Agents
+description: Complete guide to adding OpenTelemetry instrumentation to your AI agents and applications.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+# Instrumenting Your Agents
+
+Learn how to add comprehensive observability to your AI agents using OpenTelemetry and the Gen-AI semantic conventions.
+
+## Overview
+
+Agent instrumentation with AgentOps follows OpenTelemetry standards and includes:
+
+- **Traces**: Request flows through your agent system
+- **Spans**: Individual operations (LLM calls, tool usage, reasoning steps)  
+- **Metrics**: Performance counters and business KPIs
+- **Logs**: Structured event data with context
+
+## Gen-AI Semantic Conventions
+
+AgentOps follows the [OpenTelemetry Gen-AI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/) for standardized attribute naming:
+
+| Attribute | Purpose | Example |
+|-----------|---------|---------|
+| `gen_ai.operation.name` | Operation type | `chat`, `invoke`, `tool_call` |
+| `gen_ai.system` | AI system used | `openai`, `anthropic`, `bedrock` |
+| `gen_ai.request.model` | Model identifier | `gpt-4`, `claude-3-sonnet` |
+| `gen_ai.usage.input_tokens` | Input token count | `150` |
+| `gen_ai.usage.output_tokens` | Output token count | `75` |
+| `gen_ai.user.prompt` | User input | `"What's the weather?"` |
+
+## Basic Setup
+
+### 1. Install Dependencies
+
+<Tabs>
+<TabItem label="Python">
+
+```bash
+pip install opentelemetry-api opentelemetry-sdk \\
+            opentelemetry-exporter-otlp-proto-grpc
+```
+
+</TabItem>
+<TabItem label="JavaScript/TypeScript">
+
+```bash
+npm install @opentelemetry/api @opentelemetry/sdk-node \\
+           @opentelemetry/exporter-otlp-http
+```
+
+</TabItem>
+</Tabs>
+
+### 2. Initialize OpenTelemetry
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+# Initialize tracer provider
+tracer_provider = TracerProvider()
+
+# Configure OTLP exporter
+otlp_exporter = OTLPSpanExporter(
+    endpoint="http://localhost:4317",
+    insecure=True
+)
+
+# Add span processor
+tracer_provider.add_span_processor(
+    BatchSpanProcessor(otlp_exporter)
+)
+
+# Set as global tracer provider
+trace.set_tracer_provider(tracer_provider)
+
+# Create tracer for your service
+tracer = trace.get_tracer("my-agent-service")
+```
+
+</TabItem>
+<TabItem label="JavaScript/TypeScript">
+
+```javascript
+const { NodeSDK } = require('@opentelemetry/sdk-node');
+const { OTLPTraceExporter } = require('@opentelemetry/exporter-otlp-http');
+const { trace } = require('@opentelemetry/api');
+
+// Initialize SDK
+const sdk = new NodeSDK({
+  traceExporter: new OTLPTraceExporter({
+    url: 'http://localhost:4318/v1/traces',
+  }),
+  serviceName: 'my-agent-service',
+});
+
+sdk.start();
+
+// Get tracer
+const tracer = trace.getTracer('my-agent-service');
+```
+
+</TabItem>
+</Tabs>
+
+## Instrumentation Patterns
+
+### Agent Invocation
+
+Wrap your main agent entry point to capture the complete request lifecycle:
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def invoke_agent(user_input: str, context: dict = None) -> str:
+    with tracer.start_as_current_span("agent.invoke") as span:
+        # Set Gen-AI semantic conventions
+        span.set_attribute("gen_ai.operation.name", "invoke")
+        span.set_attribute("gen_ai.system", "my-agent")
+        span.set_attribute("gen_ai.user.prompt", user_input)
+        
+        # Add custom attributes
+        span.set_attribute("agent.session_id", context.get("session_id", ""))
+        span.set_attribute("agent.user_id", context.get("user_id", ""))
+        
+        try:
+            # Your agent logic here
+            response = process_user_input(user_input, context)
+            
+            # Capture response
+            span.set_attribute("gen_ai.agent.response", response)
+            span.set_attribute("gen_ai.response.finish_reason", "stop")
+            
+            return response
+            
+        except Exception as e:
+            # Record errors
+            span.record_exception(e)
+            span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
+            raise
+```
+
+</TabItem>
+<TabItem label="JavaScript/TypeScript">
+
+```javascript
+async function invokeAgent(userInput, context = {}) {
+  return tracer.startActiveSpan('agent.invoke', async (span) => {
+    // Set Gen-AI semantic conventions
+    span.setAttributes({
+      'gen_ai.operation.name': 'invoke',
+      'gen_ai.system': 'my-agent',
+      'gen_ai.user.prompt': userInput,
+      'agent.session_id': context.sessionId || '',
+      'agent.user_id': context.userId || '',
+    });
+    
+    try {
+      // Your agent logic
+      const response = await processUserInput(userInput, context);
+      
+      // Capture response
+      span.setAttributes({
+        'gen_ai.agent.response': response,
+        'gen_ai.response.finish_reason': 'stop',
+      });
+      
+      span.end();
+      return response;
+      
+    } catch (error) {
+      span.recordException(error);
+      span.setStatus({ code: trace.SpanStatusCode.ERROR, message: error.message });
+      span.end();
+      throw error;
+    }
+  });
+}
+```
+
+</TabItem>
+</Tabs>
+
+### LLM Calls
+
+Instrument interactions with language models:
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def call_llm(messages: list, model: str = "gpt-4") -> dict:
+    with tracer.start_as_current_span("llm.chat") as span:
+        # Set Gen-AI attributes
+        span.set_attribute("gen_ai.operation.name", "chat")
+        span.set_attribute("gen_ai.system", "openai")
+        span.set_attribute("gen_ai.request.model", model)
+        
+        # Calculate input tokens (approximate)
+        input_text = " ".join([msg["content"] for msg in messages])
+        estimated_tokens = len(input_text.split()) * 1.3
+        span.set_attribute("gen_ai.usage.input_tokens", int(estimated_tokens))
+        
+        # Add request details
+        span.set_attribute("gen_ai.request.temperature", 0.7)
+        span.set_attribute("gen_ai.request.max_tokens", 1000)
+        
+        try:
+            # Make LLM API call
+            start_time = time.time()
+            response = openai_client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=0.7,
+                max_tokens=1000
+            )
+            duration = time.time() - start_time
+            
+            # Capture response details
+            span.set_attribute("gen_ai.usage.output_tokens", response.usage.completion_tokens)
+            span.set_attribute("gen_ai.usage.total_tokens", response.usage.total_tokens)
+            span.set_attribute("gen_ai.response.finish_reason", response.choices[0].finish_reason)
+            span.set_attribute("gen_ai.response.id", response.id)
+            
+            # Performance metrics
+            span.set_attribute("llm.latency_ms", duration * 1000)
+            span.set_attribute("llm.tokens_per_second", 
+                             response.usage.completion_tokens / duration)
+            
+            return response
+            
+        except Exception as e:
+            span.record_exception(e)
+            span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
+            raise
+```
+
+</TabItem>
+<TabItem label="JavaScript/TypeScript">
+
+```javascript
+async function callLLM(messages, model = 'gpt-4') {
+  return tracer.startActiveSpan('llm.chat', async (span) => {
+    // Set Gen-AI attributes
+    span.setAttributes({
+      'gen_ai.operation.name': 'chat',
+      'gen_ai.system': 'openai',
+      'gen_ai.request.model': model,
+      'gen_ai.request.temperature': 0.7,
+      'gen_ai.request.max_tokens': 1000,
+    });
+    
+    // Estimate input tokens
+    const inputText = messages.map(m => m.content).join(' ');
+    const estimatedTokens = Math.floor(inputText.split(' ').length * 1.3);
+    span.setAttribute('gen_ai.usage.input_tokens', estimatedTokens);
+    
+    try {
+      const startTime = Date.now();
+      
+      // Make API call
+      const response = await openai.chat.completions.create({
+        model,
+        messages,
+        temperature: 0.7,
+        max_tokens: 1000,
+      });
+      
+      const duration = Date.now() - startTime;
+      
+      // Capture response
+      span.setAttributes({
+        'gen_ai.usage.output_tokens': response.usage.completion_tokens,
+        'gen_ai.usage.total_tokens': response.usage.total_tokens,
+        'gen_ai.response.finish_reason': response.choices[0].finish_reason,
+        'gen_ai.response.id': response.id,
+        'llm.latency_ms': duration,
+        'llm.tokens_per_second': response.usage.completion_tokens / (duration / 1000),
+      });
+      
+      span.end();
+      return response;
+      
+    } catch (error) {
+      span.recordException(error);
+      span.setStatus({ code: trace.SpanStatusCode.ERROR, message: error.message });
+      span.end();
+      throw error;
+    }
+  });
+}
+```
+
+</TabItem>
+</Tabs>
+
+### Tool Calls
+
+Instrument tool/function calls made by your agent:
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def call_tool(tool_name: str, parameters: dict) -> dict:
+    with tracer.start_as_current_span(f"tool.{tool_name}") as span:
+        # Set Gen-AI tool attributes
+        span.set_attribute("gen_ai.operation.name", "tool_call")
+        span.set_attribute("gen_ai.tool.name", tool_name)
+        
+        # Add tool parameters (be careful with sensitive data)
+        for key, value in parameters.items():
+            if not key.startswith('_') and len(str(value)) < 100:
+                span.set_attribute(f"tool.parameter.{key}", str(value))
+        
+        try:
+            # Execute tool
+            start_time = time.time()
+            result = execute_tool_function(tool_name, parameters)
+            duration = time.time() - start_time
+            
+            # Capture results
+            span.set_attribute("tool.execution_time_ms", duration * 1000)
+            span.set_attribute("tool.success", True)
+            
+            # Add result summary (avoid large data)
+            if isinstance(result, dict):
+                span.set_attribute("tool.result.type", "object")
+                span.set_attribute("tool.result.keys", list(result.keys()))
+            elif isinstance(result, list):
+                span.set_attribute("tool.result.type", "array")
+                span.set_attribute("tool.result.length", len(result))
+            else:
+                result_str = str(result)
+                if len(result_str) < 200:
+                    span.set_attribute("tool.result.value", result_str)
+            
+            return result
+            
+        except Exception as e:
+            span.set_attribute("tool.success", False)
+            span.set_attribute("tool.error.type", type(e).__name__)
+            span.record_exception(e)
+            span.set_status(trace.Status(trace.StatusCode.ERROR, str(e)))
+            raise
+```
+
+</TabItem>
+</Tabs>
+
+## Advanced Patterns
+
+### Multi-Agent Systems
+
+For systems with multiple cooperating agents:
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def coordinate_agents(task: str, agents: list) -> dict:
+    with tracer.start_as_current_span("orchestrator.coordinate") as span:
+        span.set_attribute("orchestrator.task", task)
+        span.set_attribute("orchestrator.agent_count", len(agents))
+        
+        results = {}
+        
+        # Parallel agent execution
+        for agent_name in agents:
+            with tracer.start_as_current_span(f"agent.{agent_name}") as agent_span:
+                agent_span.set_attribute("agent.name", agent_name)
+                agent_span.set_attribute("agent.role", get_agent_role(agent_name))
+                
+                # Call remote agent with trace context propagation
+                result = call_remote_agent(agent_name, task, 
+                                         trace_context=get_current_span_context())
+                results[agent_name] = result
+                
+                agent_span.set_attribute("agent.success", result.get("success", False))
+        
+        # Synthesize results
+        with tracer.start_as_current_span("orchestrator.synthesize") as synth_span:
+            final_result = synthesize_results(results)
+            synth_span.set_attribute("synthesis.input_count", len(results))
+            synth_span.set_attribute("synthesis.confidence", final_result.get("confidence"))
+        
+        return final_result
+```
+
+</TabItem>
+</Tabs>
+
+### Retrieval-Augmented Generation (RAG)
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def rag_query(query: str, knowledge_base: str) -> str:
+    with tracer.start_as_current_span("rag.process") as span:
+        span.set_attribute("rag.query", query)
+        span.set_attribute("rag.knowledge_base", knowledge_base)
+        
+        # 1. Query processing
+        with tracer.start_as_current_span("rag.query_processing") as proc_span:
+            processed_query = process_query(query)
+            proc_span.set_attribute("query.original_length", len(query))
+            proc_span.set_attribute("query.processed_length", len(processed_query))
+        
+        # 2. Document retrieval
+        with tracer.start_as_current_span("rag.retrieval") as ret_span:
+            documents = retrieve_documents(processed_query, knowledge_base)
+            ret_span.set_attribute("retrieval.document_count", len(documents))
+            ret_span.set_attribute("retrieval.total_tokens", 
+                                 sum(doc.get("token_count", 0) for doc in documents))
+            
+            # Add document metadata
+            for i, doc in enumerate(documents[:3]):  # Top 3 docs
+                ret_span.set_attribute(f"retrieval.doc_{i}.id", doc.get("id"))
+                ret_span.set_attribute(f"retrieval.doc_{i}.score", doc.get("score"))
+        
+        # 3. Context augmentation
+        with tracer.start_as_current_span("rag.augmentation") as aug_span:
+            context = build_context(documents)
+            aug_span.set_attribute("context.length", len(context))
+            aug_span.set_attribute("context.source_count", len(documents))
+        
+        # 4. LLM generation with context
+        with tracer.start_as_current_span("rag.generation") as gen_span:
+            messages = [
+                {"role": "system", "content": f"Context: {context}"},
+                {"role": "user", "content": query}
+            ]
+            response = call_llm(messages)  # This creates its own span
+            
+            gen_span.set_attribute("generation.context_used", True)
+            gen_span.set_attribute("generation.sources", len(documents))
+        
+        return response.choices[0].message.content
+```
+
+</TabItem>
+</Tabs>
+
+### Chain of Thought Reasoning
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def chain_of_thought(problem: str) -> dict:
+    with tracer.start_as_current_span("reasoning.chain_of_thought") as span:
+        span.set_attribute("reasoning.problem", problem)
+        
+        steps = []
+        current_thought = problem
+        
+        for step_num in range(1, 6):  # Max 5 reasoning steps
+            with tracer.start_as_current_span(f"reasoning.step_{step_num}") as step_span:
+                step_span.set_attribute("reasoning.step_number", step_num)
+                step_span.set_attribute("reasoning.input", current_thought)
+                
+                # Generate reasoning step
+                prompt = f"Step {step_num}: Reason about: {current_thought}"
+                step_response = call_llm([{"role": "user", "content": prompt}])
+                step_result = step_response.choices[0].message.content
+                
+                step_span.set_attribute("reasoning.output", step_result)
+                
+                steps.append({
+                    "step": step_num,
+                    "input": current_thought,
+                    "output": step_result
+                })
+                
+                # Check if reasoning is complete
+                if "final answer:" in step_result.lower():
+                    step_span.set_attribute("reasoning.is_final", True)
+                    break
+                
+                current_thought = step_result
+                
+        span.set_attribute("reasoning.total_steps", len(steps))
+        span.set_attribute("reasoning.completed", "final answer:" in current_thought.lower())
+        
+        return {
+            "steps": steps,
+            "final_answer": current_thought,
+            "step_count": len(steps)
+        }
+```
+
+</TabItem>
+</Tabs>
+
+## Framework Integration
+
+### LangChain
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+from langchain.callbacks import StdOutCallbackHandler
+from opentelemetry import trace
+
+class OpenTelemetryCallback(StdOutCallbackHandler):
+    def __init__(self, tracer):
+        super().__init__()
+        self.tracer = tracer
+        self.span_stack = []
+    
+    def on_chain_start(self, serialized, inputs, **kwargs):
+        span = self.tracer.start_span(f"langchain.{serialized.get('name', 'chain')}")
+        span.set_attribute("langchain.chain_type", serialized.get("_type", "unknown"))
+        span.set_attribute("langchain.inputs", str(inputs))
+        self.span_stack.append(span)
+    
+    def on_chain_end(self, outputs, **kwargs):
+        if self.span_stack:
+            span = self.span_stack.pop()
+            span.set_attribute("langchain.outputs", str(outputs))
+            span.end()
+    
+    def on_llm_start(self, serialized, prompts, **kwargs):
+        span = self.tracer.start_span("langchain.llm")
+        span.set_attribute("gen_ai.operation.name", "chat")
+        span.set_attribute("gen_ai.system", "langchain")
+        span.set_attribute("langchain.prompts", str(prompts))
+        self.span_stack.append(span)
+
+# Usage
+callback = OpenTelemetryCallback(tracer)
+chain = LLMChain(llm=llm, prompt=prompt, callbacks=[callback])
+```
+
+</TabItem>
+</Tabs>
+
+### Strands Integration
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+from strands.telemetry import StrandsTelemetry
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+# Initialize Strands telemetry
+telemetry = StrandsTelemetry()
+
+# Add AgentOps exporter
+exporter = OTLPSpanExporter(endpoint="http://localhost:4317", insecure=True)
+telemetry.tracer_provider.add_span_processor(BatchSpanProcessor(exporter))
+
+# Create agent - automatic instrumentation!
+agent = Agent(
+    system_prompt="You are a helpful assistant",
+    model=BedrockModel(model_id="anthropic.claude-v2"),
+    tools=[weather_tool, calculator_tool]
+)
+
+# All calls automatically traced with Gen-AI semantic conventions
+response = agent("What's the weather like and what's 25 * 4?")
+```
+
+</TabItem>
+</Tabs>
+
+## Metrics and Custom Events
+
+### Custom Metrics
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+from opentelemetry import metrics
+from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+
+# Setup metrics
+metric_reader = PeriodicExportingMetricReader(
+    OTLPMetricExporter(endpoint="http://localhost:4317", insecure=True),
+    export_interval_millis=30000,
+)
+metrics.set_meter_provider(MeterProvider(metric_readers=[metric_reader]))
+
+# Create meters
+meter = metrics.get_meter("my-agent")
+
+# Define metrics
+request_counter = meter.create_counter(
+    "agent_requests_total",
+    description="Total agent requests",
+    unit="1"
+)
+
+response_time = meter.create_histogram(
+    "agent_response_time",
+    description="Agent response time",
+    unit="ms"
+)
+
+token_usage = meter.create_histogram(
+    "agent_token_usage",
+    description="Token usage per request", 
+    unit="tokens"
+)
+
+# Use in your agent code
+def instrumented_agent_call(query: str):
+    start_time = time.time()
+    
+    try:
+        response = agent.invoke(query)
+        
+        # Record metrics
+        request_counter.add(1, {"status": "success", "agent": "main"})
+        response_time.record((time.time() - start_time) * 1000)
+        token_usage.record(response.usage.total_tokens)
+        
+        return response
+        
+    except Exception as e:
+        request_counter.add(1, {"status": "error", "agent": "main"})
+        raise
+```
+
+</TabItem>
+</Tabs>
+
+## Best Practices
+
+### Performance Considerations
+
+1. **Sampling**: Use trace sampling for high-volume applications
+2. **Batch Processing**: Configure batch span processors for efficiency
+3. **Attribute Limits**: Keep attribute values under 1KB
+4. **Sensitive Data**: Never log passwords, API keys, or PII
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
+
+# Sample 10% of traces
+sampler = TraceIdRatioBased(0.1)
+
+tracer_provider = TracerProvider(sampler=sampler)
+```
+
+</TabItem>
+</Tabs>
+
+### Error Handling
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+def safe_span_attribute(span, key: str, value: any, max_length: int = 1000):
+    """Safely set span attribute with length limits"""
+    try:
+        str_value = str(value)
+        if len(str_value) > max_length:
+            str_value = str_value[:max_length] + "..."
+        span.set_attribute(key, str_value)
+    except Exception:
+        span.set_attribute(key, "<serialization_error>")
+
+def instrument_with_retry(func, max_retries: int = 3):
+    """Wrap function with retry logic and tracing"""
+    def wrapper(*args, **kwargs):
+        with tracer.start_as_current_span(f"{func.__name__}.retry") as span:
+            span.set_attribute("retry.max_attempts", max_retries)
+            
+            last_exception = None
+            for attempt in range(max_retries):
+                try:
+                    span.set_attribute("retry.current_attempt", attempt + 1)
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    last_exception = e
+                    span.add_event(f"attempt_{attempt + 1}_failed", {"error": str(e)})
+                    if attempt == max_retries - 1:
+                        span.record_exception(e)
+                        span.set_status(trace.Status(trace.StatusCode.ERROR))
+                        break
+                    time.sleep(2 ** attempt)  # Exponential backoff
+            
+            raise last_exception
+    return wrapper
+```
+
+</TabItem>
+</Tabs>
+
+### Data Privacy
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+import re
+
+def sanitize_for_telemetry(text: str) -> str:
+    """Remove sensitive information from telemetry data"""
+    
+    # Remove email addresses
+    text = re.sub(r'\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Z|a-z]{2,}\\b', '[EMAIL]', text)
+    
+    # Remove phone numbers
+    text = re.sub(r'\\b\\d{3}-\\d{3}-\\d{4}\\b', '[PHONE]', text)
+    
+    # Remove potential API keys (base64-like strings)
+    text = re.sub(r'\\b[A-Za-z0-9+/]{20,}={0,2}\\b', '[API_KEY]', text)
+    
+    # Remove credit card numbers
+    text = re.sub(r'\\b\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{4}\\b', '[CARD]', text)
+    
+    return text
+
+def safe_set_user_input(span, user_input: str):
+    """Safely set user input attribute with sanitization"""
+    sanitized = sanitize_for_telemetry(user_input)
+    span.set_attribute("gen_ai.user.prompt", sanitized)
+```
+
+</TabItem>
+</Tabs>
+
+## Testing Your Instrumentation
+
+### Local Testing
+
+<Tabs>
+<TabItem label="Python">
+
+```python
+# test_instrumentation.py
+import time
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+def setup_console_tracing():
+    """Setup tracing that outputs to console for testing"""
+    console_exporter = ConsoleSpanExporter()
+    tracer_provider.add_span_processor(SimpleSpanProcessor(console_exporter))
+
+def test_agent_instrumentation():
+    """Test that your agent produces expected traces"""
+    
+    # Setup console output for testing
+    setup_console_tracing()
+    
+    # Test basic invocation
+    response = invoke_agent("Hello, world!")
+    
+    # Test tool usage  
+    response = invoke_agent("What's the weather in Tokyo?")
+    
+    # Test error handling
+    try:
+        response = invoke_agent("invalid_command_xyz_123")
+    except Exception:
+        pass  # Expected
+    
+    print("Instrumentation test complete - check console output above")
+
+if __name__ == "__main__":
+    test_agent_instrumentation()
+```
+
+</TabItem>
+</Tabs>
+
+### Validation
+
+Use this checklist to verify your instrumentation:
+
+- [ ] **Agent invocations** create root spans with `gen_ai.operation.name = "invoke"`
+- [ ] **LLM calls** include token usage and model information  
+- [ ] **Tool calls** capture parameters and results appropriately
+- [ ] **Errors** are recorded with `span.record_exception()`
+- [ ] **Custom attributes** provide business context
+- [ ] **Performance metrics** are captured (latency, throughput)
+- [ ] **No sensitive data** appears in trace attributes
+- [ ] **Distributed traces** connect across service boundaries
+
+---
+
+## Next Steps
+
+- **[Observability Guide](/opensearch-agentops-website/docs/observe/)**: Learn to analyze your traces and metrics
+- **[Evaluation Setup](/opensearch-agentops-website/docs/evaluate/)**: Add automated testing to your instrumented agents  
+- **[Production Deployment](/opensearch-agentops-website/docs/deploy/)**: Scale your instrumentation for production workloads
+
+:::tip[Framework Support]
+Many AI frameworks offer built-in OpenTelemetry support. Check framework-specific guides in our [Integrations section](/opensearch-agentops-website/docs/integrations/) for easier setup.
+:::
