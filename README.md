@@ -94,9 +94,23 @@ Feel free to check [our documentation](https://docs.astro.build) or jump into ou
 # Install dependencies
 npm install
 
-# Start development server
+# Start development server (main marketing site)
 npm run dev
+# Open http://localhost:4321/opensearch-agentops-website/
 ```
+
+### Running Starlight Docs Separately
+
+The documentation site lives in `starlight-docs/` and can be developed independently:
+
+```bash
+cd starlight-docs
+npm install
+npm run dev
+# Open http://localhost:4322/opensearch-agentops-website/docs/
+```
+
+**Note:** The starlight docs run on port 4322 with base path `/opensearch-agentops-website/docs/`. The main site runs on port 4321 with base path `/opensearch-agentops-website/`.
 
 The site will be available at `http://localhost:4321`
 
